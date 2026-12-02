@@ -7,13 +7,22 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: serve-desktop <10-73>" >&2
+    echo "usage: serve-desktop [--kiosk] <10-73>" >&2
     exit 2
 }
 
-[[ $# -eq 1 ]] || usage
-[[ $1 =~ ^[0-9]+$ ]] || usage
-N=$1
+KIOSK=0
+POSITIONAL=()
+for arg in "$@"; do
+    case $arg in
+        --kiosk|-k) KIOSK=1 ;;
+        -h|--help) usage ;;
+        *) POSITIONAL+=("$arg") ;;
+    esac
+done
+[[ ${#POSITIONAL[@]} -eq 1 ]] || usage
+N=${POSITIONAL[0]}
+[[ $N =~ ^[0-9]+$ ]] || usage
 if (( N < 10 || N > 73 )); then
     echo "serve-desktop: desktop number must be 10..73 (got $N)" >&2
     exit 2
@@ -44,8 +53,12 @@ if [[ -f $R/xpra.log ]] && pgrep -f "xpra serve-desktop :$N " >/dev/null 2>&1; t
     exit 1
 fi
 
-rm -rf "$R"
-mkdir -p "$R/config/openbox" "$R/run" "$R/chrome"
+# 状态目录可能被 bwrap --bind 成挂载点；此时不能删目录本身（Device busy），只清内容。
+mkdir -p "$R"
+if [[ -n $(ls -A "$R" 2>/dev/null) ]]; then
+    find "$R" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+fi
+mkdir -p "$R/config/openbox" "$R/run" "$R/chrome" "$R/home"
 chmod 700 "$R"
 
 cleanup() {
@@ -86,7 +99,16 @@ ENV
 
 # 右键菜单：默认的 x-terminal-emulator 在本容器里没有 pty 可用，chromium 又缺
 # --no-sandbox / 可写 profile，都会静默失败。这里换成真的能起来的两项。
-cat >"$R/config/openbox/menu.xml" <<XML
+# --kiosk 时故意留一个空菜单：右键不出现任何 launcher，UI 上就没有“启动任意程序”的入口。
+if (( KIOSK )); then
+    cat >"$R/config/openbox/menu.xml" <<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu xmlns="http://openbox.org/">
+  <menu id="root-menu" label="Openbox 3"></menu>
+</openbox_menu>
+XML
+else
+    cat >"$R/config/openbox/menu.xml" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/">
   <menu id="root-menu" label="Openbox 3">
@@ -100,6 +122,7 @@ cat >"$R/config/openbox/menu.xml" <<XML
   </menu>
 </openbox_menu>
 XML
+fi
 
 xpra start-desktop ":$N" --daemon=no --exit-with-children \
     --resize-display=no \

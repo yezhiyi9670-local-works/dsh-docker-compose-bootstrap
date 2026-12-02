@@ -5,6 +5,7 @@ services:
     build:
       context: srv_agent
       target: start
+    hostname: "dsh-box"
     read_only: true
     user: "node"
     privileged: false

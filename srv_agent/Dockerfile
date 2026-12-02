@@ -205,7 +205,11 @@ RUN --mount=type=cache,target=/root/.npm \
 # Usage:
 #   serve-desktop 10   # Display :10, observation port 4010, runs at foreground, stop with Ctrl+C
 COPY desktop/serve-desktop /usr/local/bin/serve-desktop
-RUN chmod 0755 /usr/local/bin/serve-desktop 
+RUN chmod 0755 /usr/local/bin/serve-desktop
+COPY desktop/persistent-desktop /usr/local/bin/persistent-desktop
+RUN chmod 0755 /usr/local/bin/persistent-desktop
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
 # Config
 RUN git lfs install
@@ -223,7 +227,7 @@ ENV TZ=Europe/London
 FROM postconfig AS start
 
 # About in-container proxy:
-#   DSH currently hard-rejects `--host 0.0.0.0`
+#   DSH currently hard-rejects `--host 0.0.0.0` so we have to use one
 # MCP:
 #   PinchTab: `pinchtab mcp --agent-id dsh --server http://127.0.0.1:3082` (to main, activity visible through dashboard)
 #             `pinchtab mcp --agent-id dsh --server http://127.0.0.1:9868` (to instance 0, more stable)
@@ -233,15 +237,4 @@ FROM postconfig AS start
 #            instructions about how to control it will be printed.
 #            Valid desktop number is from 10 to 73. They can be observed via
 #            accessing http://HOST:DESKTOPS_EXPOSE_PORT/<number>/
-CMD [ \
-    "sh", "-c", \
-    " \
-        dsh --profile web --dump-config >/dev/null; \
-        \
-        socat TCP-LISTEN:3083,fork,reuseaddr TCP4:127.0.0.1:3082 & \
-        yes | pinchtab server --bind 127.0.0.1 --port 3082 & \
-        \
-        socat TCP-LISTEN:3081,fork,reuseaddr TCP4:127.0.0.1:3080 & \
-        dsh --profile web --host 127.0.0.1 --port 3080 --no-open $DSH_EXTRA_ARGS \
-    " \
-]
+CMD ["/usr/local/bin/entrypoint.sh"]

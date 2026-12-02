@@ -1,0 +1,39 @@
+#!/bin/sh
+# 以 kiosk 模式在 bwrap 里启动常驻桌面 :73（TCP 4073）。
+#
+# 只透传：/usr（只读，含 /opt/cua-driver）、/etc（只读）、/dev、/proc、一个
+# 私有的 /tmp 与 /run、桌面自己的状态目录、以及 X11 socket 目录。
+# 环境变量由 --clearenv + 显式 --setenv 白名单决定，不继承容器的任何其他 env。
+#
+# 效果：从这个桌面里能启动的任何东西（菜单、被注入的进程、X server 本身被攻破）
+# 都只能看到这些路径，读不到工作区、也看不到 DSH 的配置与令牌。
+set -eu
+
+STATE=/tmp/dsh-persistent-desktop
+
+mkdir -p "$STATE" /tmp/.X11-unix
+chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+
+exec bwrap \
+    --ro-bind /usr /usr \
+    --ro-bind /etc /etc \
+    --symlink usr/bin /bin \
+    --symlink usr/sbin /sbin \
+    --symlink usr/lib /lib \
+    --symlink usr/lib64 /lib64 \
+    --dev /dev \
+    --proc /proc \
+    --tmpfs /run \
+    --tmpfs /tmp \
+    --bind "$STATE" "$STATE" \
+    --bind /tmp/.X11-unix /tmp/.X11-unix \
+    --share-net \
+    --die-with-parent \
+    env -i \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    HOME="$STATE/home" \
+    DISPLAY=:73 \
+    TERM=xterm \
+    LC_ALL=C.UTF-8 \
+    DSH_DESKTOP_GEOMETRY="${DSH_DESKTOP_GEOMETRY:-}" \
+    /usr/local/bin/serve-desktop --kiosk 73
