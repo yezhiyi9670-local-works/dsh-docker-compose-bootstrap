@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# start-desktop <10..73> — 起一个只属于当前会话的 X11 桌面（xpra + openbox + Cua Driver）。
+#
+# 前台进程：Ctrl-C 结束，桌面连同上面跑的所有程序一起消失。
+# 端口约定：桌面号 N 对应 TCP 4000+N（10 -> 4010 ... 73 -> 4073），
+# 由 srv_inbounds 的 nginx 按 /<port>/ 反代，宿主不需要额外发布端口。
+set -euo pipefail
+
+usage() {
+    echo "usage: start-desktop <10-73>" >&2
+    exit 2
+}
+
+[[ $# -eq 1 ]] || usage
+[[ $1 =~ ^[0-9]+$ ]] || usage
+N=$1
+if (( N < 10 || N > 73 )); then
+    echo "start-desktop: desktop number must be 10..73 (got $N)" >&2
+    exit 2
+fi
+
+PORT=$((4000 + N))
+GEOM=${DSH_DESKTOP_GEOMETRY:-1280x800}
+R=${DSH_DESKTOP_STATE:-/tmp/dsh-desktop-$N}
+SOCK=$R/cua.sock
+
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+    exec 3>&-
+    echo "start-desktop: TCP $PORT is already in use; pick another desktop number" >&2
+    exit 1
+fi
+if [[ -f $R/xpra.log ]] && pgrep -f "xpra start-desktop :$N " >/dev/null 2>&1; then
+    echo "start-desktop: desktop :$N already running (state dir $R)" >&2
+    exit 1
+fi
+
+rm -rf "$R"
+mkdir -p "$R/config/openbox" "$R/run" "$R/chrome"
+chmod 700 "$R"
+
+cleanup() {
+    trap - EXIT INT TERM
+    [[ -n ${CUA_PID:-} ]] && kill "$CUA_PID" 2>/dev/null || true
+    [[ -n ${TINT2_PID:-} ]] && kill "$TINT2_PID" 2>/dev/null || true
+    if [[ -n ${XPRA_PID:-} ]]; then
+        kill "$XPRA_PID" 2>/dev/null || true
+        for _ in $(seq 1 40); do
+            kill -0 "$XPRA_PID" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -9 "$XPRA_PID" 2>/dev/null || true
+    fi
+    # xpra 的 Xvfb 不总是跟着父进程退出，按 display 兜底
+    pkill -f "Xvfb-for-Xpra-$N " 2>/dev/null || true
+    [[ -n ${DBUS_PID:-} ]] && kill "$DBUS_PID" 2>/dev/null || true
+    echo "Desktop stopped."
+}
+trap cleanup EXIT INT TERM
+
+dbus-daemon --session --fork --address="unix:path=$R/bus" --nopidfile --print-pid >"$R/dbus.pid"
+DBUS_PID=$(cat "$R/dbus.pid")
+
+cat >"$R/env" <<ENV
+export DISPLAY=:$N
+export XDG_RUNTIME_DIR=$R/run
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$R/bus
+export XDG_CONFIG_HOME=$R/config
+export NO_AT_BRIDGE=0
+export GTK_MODULES=atk-bridge
+export XDG_CURRENT_DESKTOP=openbox
+export XDG_SESSION_TYPE=x11
+ENV
+# shellcheck disable=SC1091
+. "$R/env"
+
+# 右键菜单：默认的 x-terminal-emulator 在本容器里没有 pty 可用，chromium 又缺
+# --no-sandbox / 可写 profile，都会静默失败。这里换成真的能起来的两项。
+cat >"$R/config/openbox/menu.xml" <<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu xmlns="http://openbox.org/">
+  <menu id="root-menu" label="Openbox 3">
+    <item label="Chromium">
+      <action name="Execute"><command>chromium --no-sandbox --disable-dev-shm-usage --user-data-dir=$R/chrome</command></action>
+    </item>
+    <menu id="applications" label="Applications" execute="/usr/bin/obamenu"/>
+    <separator/>
+    <item label="Restart openbox"><action name="Restart"/></item>
+    <item label="Exit"><action name="Exit"/></item>
+  </menu>
+</openbox_menu>
+XML
+
+xpra start-desktop ":$N" --daemon=no --exit-with-children \
+    --resize-display=no \
+    --xvfb="Xvfb -screen 0 ${GEOM}x24 +extension GLX +extension RANDR +extension RENDER +extension Composite -nolisten tcp -noreset" \
+    --bind-tcp="0.0.0.0:$PORT" --html=on \
+    --start-child=openbox --mdns=no --pulseaudio=no \
+    >"$R/xpra.log" 2>&1 &
+XPRA_PID=$!
+
+for _ in $(seq 1 100); do
+    xdpyinfo -display ":$N" >/dev/null 2>&1 && break
+    sleep 0.1
+done
+xdpyinfo -display ":$N" >/dev/null 2>&1 || {
+    echo "start-desktop: display :$N failed to come up; see $R/xpra.log" >&2
+    exit 1
+}
+
+if command -v tint2 >/dev/null 2>&1; then
+    tint2 >"$R/tint2.log" 2>&1 &
+    TINT2_PID=$!
+fi
+
+# 触发 at-spi 总线并记下地址，让后续 launch 的程序和 Cua 用同一条总线
+ATSPI=$(dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus \
+    org.a11y.Bus.GetAddress 2>/dev/null | sed -n 's/.*"\(unix:.*\)"/\1/p' || true)
+if [[ -n $ATSPI ]]; then
+    echo "export AT_SPI_BUS=$ATSPI" >>"$R/env"
+    export AT_SPI_BUS="$ATSPI"
+fi
+
+cua-driver serve --socket "$SOCK" --no-overlay >"$R/cua.log" 2>&1 &
+CUA_PID=$!
+for _ in $(seq 1 50); do
+    [[ -S $SOCK ]] && break
+    sleep 0.1
+done
+
+cat <<GUIDE
+Desktop :$N started, resolution is: $GEOM (TCP $PORT, xpra HTML5 client on /).
+
+Launch programs on this desktop:
+    . $R/env
+    chromium --no-sandbox --disable-dev-shm-usage --user-data-dir=$R/chrome --app=<URL>
+  - Chromium/Electron need --no-sandbox and a writable --user-data-dir here.
+  - This container has no usable ptys: xterm/gnome-terminal and other TTY apps fail.
+
+Drive it with Cua Driver (AT-SPI tree + XTEST):
+    cua-driver call --socket $SOCK list_windows
+    cua-driver call --socket $SOCK get_window_state '{"pid":<pid>,"session":"a"}'
+    cua-driver call --socket $SOCK click '{"pid":<pid>,"element_token":"s00000001:1","session":"a"}'
+    cua-driver call --socket $SOCK type_text '{"pid":<pid>,"text":"hi","session":"a"}'
+  - Pass the same "session" label to the read and to the action, or tokens go stale.
+  - GTK/Qt apps expose AT-SPI trees. Chromium does not: get_window_state degrades to
+    window metadata, and background input is refused; use pixel coordinates with
+    delivery_mode:"foreground" for it, or use pinchtab for web pages.
+  - Screenshot: get_desktop_state '{"max_image_dimension":1280}' \\
+        --screenshot-out-file shot.png  (then read shot.png as an image)
+
+Stop: Ctrl-C here; every process on :$N dies with this script.
+
+If the user would like to observe or control the desktop session, tell them the
+desktop number "$N".
+GUIDE
+
+wait "$XPRA_PID"

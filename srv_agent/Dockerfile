@@ -62,8 +62,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get install --no-install-recommends -y temurin-21-jdk && \
     rm -rf /var/lib/apt/lists/*
 
-# ======== apt install ends ========
-
 # Note: DSH needs pnpm
 RUN --mount=type=cache,target=/root/.npm \
     npm install --global \
@@ -143,6 +141,45 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     "${REA_TOOLS}/venv/bin/python" -m pip install "unblob==${UNBLOB_VERSION}"
 ENV REA_UNBLOB_COMMAND="${REA_TOOLS}/venv/bin/unblob"
 
+# xpra (agent-started ephemeral desktop environment)
+ARG XPRA_KEY_SHA256=4df3209ea4b759f0b5838b60baedb6893ec62df7abad9046462176a6e6a7ed7d
+RUN --mount=type=cache,target=/tmp/artifact-cache,sharing=locked \
+    /tmp/fetch_artifact.sh https://xpra.org/xpra.asc /usr/share/keyrings/xpra.asc "${XPRA_KEY_SHA256}" \
+    && printf '%s\n' 'Types: deb' 'URIs: https://xpra.org' 'Suites: bookworm' \
+        'Components: main' 'Signed-By: /usr/share/keyrings/xpra.asc' \
+        > /etc/apt/sources.list.d/xpra.sources
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install --no-install-recommends -y \
+    xpra xpra-x11 xpra-html5 \
+    xvfb x11-utils x11-xkb-utils xkb-data \
+    openbox xterm \
+    xdotool maim xclip \
+    dbus at-spi2-core \
+    && rm -rf /var/lib/apt/lists/*
+
+# Cua Driver (controls for agent-started ephemeral desktop environment)
+ARG CUA_DRIVER_VERSION=0.72.0
+ARG CUA_DRIVER_SHA256=a74ffb82b5bfdee5416bf8b654851e26e2aed1e1a0ff7f7aa490947ace188d92
+RUN --mount=type=cache,target=/tmp/artifact-cache,sharing=locked \
+    /tmp/fetch_artifact.sh \
+        "https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_DRIVER_VERSION}/cua-driver-rs-${CUA_DRIVER_VERSION}-linux-x86_64.tar.gz" \
+        /tmp/cua-driver.tar.gz "${CUA_DRIVER_SHA256}" \
+    && mkdir -p /opt/cua-driver \
+    && tar -xzf /tmp/cua-driver.tar.gz -C /opt/cua-driver --strip-components=1 \
+    && rm -f /tmp/cua-driver.tar.gz \
+    && chmod 0755 /opt/cua-driver/cua-driver \
+    && ln -sf /opt/cua-driver/cua-driver /usr/local/bin/cua-driver \
+    && cua-driver --version
+ENV CUA_DRIVER_RS_TELEMETRY_ENABLED=0
+
+# Tint2 is the window list panel for openbox
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install --no-install-recommends -y \
+    tint2 \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN fc-cache -fv
 
 FROM setup AS install
@@ -155,6 +192,12 @@ RUN --mount=type=cache,target=/root/.npm \
     npm install --global \
     @deepseek-ai/dsh@0.2.2-rc.5 \
     && true
+
+# start-desktop wrapper script
+# Usage:
+#   start-desktop 10   # Display :10, observation port 4010, runs at foreground, stop with Ctrl+C
+COPY desktop/start-desktop /usr/local/bin/start-desktop
+RUN chmod 0755 /usr/local/bin/start-desktop
 
 # Config
 RUN git lfs install
@@ -176,6 +219,12 @@ FROM postconfig AS start
 # MCP:
 #   PinchTab: `pinchtab mcp --agent-id dsh --server http://127.0.0.1:3082` (to main, activity visible through dashboard)
 #             `pinchtab mcp --agent-id dsh --server http://127.0.0.1:9868` (to instance 0, more stable)
+#   REA: `rea-agents mcp`
+# Ad-hoc feature:
+#   Desktop: The agent may run `start-desktop <number>` as a background task to start an ephemeral desktop environment.
+#            instructions about how to control it will be printed.
+#            Valid desktop number is from 10 to 73. They can be observed via
+#            accessing http://HOST:DESKTOPS_EXPOSE_PORT/<number>/
 CMD [ \
     "sh", "-c", \
     " \
