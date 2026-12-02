@@ -180,6 +180,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     tint2 \
     && rm -rf /var/lib/apt/lists/*
 
+# Stuff needed for running AppImage
+# (fuse device must be granted to the container for this to work, otherwise we can still only use extract-and-run)
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install --no-install-recommends -y \
+    libfuse2 \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN fc-cache -fv
 
 FROM setup AS install
@@ -193,11 +201,11 @@ RUN --mount=type=cache,target=/root/.npm \
     @deepseek-ai/dsh@0.2.2-rc.5 \
     && true
 
-# start-desktop wrapper script
+# serve-desktop wrapper script
 # Usage:
-#   start-desktop 10   # Display :10, observation port 4010, runs at foreground, stop with Ctrl+C
-COPY desktop/start-desktop /usr/local/bin/start-desktop
-RUN chmod 0755 /usr/local/bin/start-desktop
+#   serve-desktop 10   # Display :10, observation port 4010, runs at foreground, stop with Ctrl+C
+COPY desktop/serve-desktop /usr/local/bin/serve-desktop
+RUN chmod 0755 /usr/local/bin/serve-desktop 
 
 # Config
 RUN git lfs install
@@ -221,7 +229,7 @@ FROM postconfig AS start
 #             `pinchtab mcp --agent-id dsh --server http://127.0.0.1:9868` (to instance 0, more stable)
 #   REA: `rea-agents mcp`
 # Ad-hoc feature:
-#   Desktop: The agent may run `start-desktop <number>` as a background task to start an ephemeral desktop environment.
+#   Desktop: The agent may run `serve-desktop <number>` as a background task to start an ephemeral desktop environment.
 #            instructions about how to control it will be printed.
 #            Valid desktop number is from 10 to 73. They can be observed via
 #            accessing http://HOST:DESKTOPS_EXPOSE_PORT/<number>/
