@@ -141,19 +141,13 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     "${REA_TOOLS}/venv/bin/python" -m pip install "unblob==${UNBLOB_VERSION}"
 ENV REA_UNBLOB_COMMAND="${REA_TOOLS}/venv/bin/unblob"
 
-# xpra (agent-started ephemeral desktop environment)
-ARG XPRA_KEY_SHA256=4df3209ea4b759f0b5838b60baedb6893ec62df7abad9046462176a6e6a7ed7d
-RUN --mount=type=cache,target=/tmp/artifact-cache,sharing=locked \
-    /tmp/fetch_artifact.sh https://xpra.org/xpra.asc /usr/share/keyrings/xpra.asc "${XPRA_KEY_SHA256}" \
-    && printf '%s\n' 'Types: deb' 'URIs: https://xpra.org' 'Suites: bookworm' \
-        'Components: main' 'Signed-By: /usr/share/keyrings/xpra.asc' \
-        > /etc/apt/sources.list.d/xpra.sources
+# Xvfb + openbox + x11vnc + noVNC + Tint2 (agent-started ephemeral desktop environment)
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install --no-install-recommends -y \
-    xpra xpra-x11 xpra-html5 \
     xvfb x11-utils x11-xkb-utils xkb-data \
-    openbox xterm \
+    openbox xterm tint2 \
+    x11vnc novnc python3-websockify \
     xdotool maim xclip \
     dbus at-spi2-core \
     && rm -rf /var/lib/apt/lists/*
@@ -172,13 +166,6 @@ RUN --mount=type=cache,target=/tmp/artifact-cache,sharing=locked \
     && ln -sf /opt/cua-driver/cua-driver /usr/local/bin/cua-driver \
     && cua-driver --version
 ENV CUA_DRIVER_RS_TELEMETRY_ENABLED=0
-
-# Tint2 is the window list panel for openbox
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install --no-install-recommends -y \
-    tint2 \
-    && rm -rf /var/lib/apt/lists/*
 
 # Stuff needed for running AppImage
 # (fuse device must be granted to the container for this to work, otherwise we can still only use extract-and-run)
@@ -238,3 +225,7 @@ FROM postconfig AS start
 #            Valid desktop number is from 10 to 73. They can be observed via
 #            accessing http://HOST:DESKTOPS_EXPOSE_PORT/<number>/
 CMD ["/usr/local/bin/entrypoint.sh"]
+
+# Maintenance commands:
+#   DSH plugin management: dsh plugin --profile web add/remove ...
+#   PinchTab start fullscreen: pinchtab config set browser.extraFlags "--start-maximized --start-fullscreen"

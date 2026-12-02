@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# serve-desktop <10..73> — 起一个只属于当前会话的 X11 桌面（xpra + openbox + Cua Driver）。
+# serve-desktop <10..73> — 起一个只属于当前会话的 X11 桌面（Xvfb + openbox + x11vnc/noVNC + Cua Driver）。
 #
 # 前台进程：Ctrl-C 结束，桌面连同上面跑的所有程序一起消失。
-# 端口约定：桌面号 N 对应 TCP 4000+N（10 -> 4010 ... 73 -> 4073），
-# 由 srv_inbounds 的 nginx 按 /<port>/ 反代，宿主不需要额外发布端口。
+# 端口约定：桌面号 N 对应 Web 端口 4000+N（10 -> 4010 ... 73 -> 4073），
+# 由 srv_inbounds 的 nginx 按 /<number>/ 反代；RFB 只监听 127.0.0.1 的 5900+N。
 set -euo pipefail
 
 usage() {
@@ -29,9 +29,11 @@ if (( N < 10 || N > 73 )); then
 fi
 
 PORT=$((4000 + N))
+RFB=$((5900 + N))
 GEOM=${DSH_DESKTOP_GEOMETRY:-1280x800}
 R=${DSH_DESKTOP_STATE:-/tmp/dsh-desktop-$N}
 SOCK=$R/cua.sock
+NOVNC_ROOT=/usr/share/novnc
 
 # pty 是否真的可用（容器没挂 devpts 时 openpty 会失败）。探测而不是假设，
 # 免得以后容器配置变了还留着一句过时的警告。
@@ -48,8 +50,8 @@ if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
     echo "serve-desktop: TCP $PORT is already in use; pick another desktop number" >&2
     exit 1
 fi
-if [[ -f $R/xpra.log ]] && pgrep -f "xpra serve-desktop :$N " >/dev/null 2>&1; then
-    echo "serve-desktop: desktop :$N already running (state dir $R)" >&2
+if pgrep -f "Xvfb :$N " >/dev/null 2>&1; then
+    echo "serve-desktop: display :$N already in use (state dir $R)" >&2
     exit 1
 fi
 
@@ -65,17 +67,16 @@ cleanup() {
     trap - EXIT INT TERM
     [[ -n ${CUA_PID:-} ]] && kill "$CUA_PID" 2>/dev/null || true
     [[ -n ${A11Y_PID:-} ]] && kill "$A11Y_PID" 2>/dev/null || true
+    [[ -n ${WEB_PID:-} ]] && kill "$WEB_PID" 2>/dev/null || true
+    [[ -n ${X11VNC_PID:-} ]] && kill "$X11VNC_PID" 2>/dev/null || true
     [[ -n ${TINT2_PID:-} ]] && kill "$TINT2_PID" 2>/dev/null || true
-    if [[ -n ${XPRA_PID:-} ]]; then
-        kill "$XPRA_PID" 2>/dev/null || true
-        for _ in $(seq 1 40); do
-            kill -0 "$XPRA_PID" 2>/dev/null || break
-            sleep 0.1
-        done
-        kill -9 "$XPRA_PID" 2>/dev/null || true
-    fi
-    # xpra 的 Xvfb 不总是跟着父进程退出，按 display 兜底
-    pkill -f "Xvfb-for-Xpra-$N " 2>/dev/null || true
+    [[ -n ${OPENBOX_PID:-} ]] && kill "$OPENBOX_PID" 2>/dev/null || true
+    [[ -n ${XVFB_PID:-} ]] && kill "$XVFB_PID" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+        [[ -n ${XVFB_PID:-} ]] && kill -0 "$XVFB_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    [[ -n ${XVFB_PID:-} ]] && kill -9 "$XVFB_PID" 2>/dev/null || true
     [[ -n ${DBUS_PID:-} ]] && kill "$DBUS_PID" 2>/dev/null || true
     echo "Desktop stopped."
 }
@@ -124,27 +125,47 @@ else
 XML
 fi
 
-xpra start-desktop ":$N" --daemon=no --exit-with-children \
-    --resize-display=no \
-    --xvfb="Xvfb -screen 0 ${GEOM}x24 +extension GLX +extension RANDR +extension RENDER +extension Composite -nolisten tcp -noreset" \
-    --bind-tcp="0.0.0.0:$PORT" --html=on \
-    --start-child=openbox --mdns=no --pulseaudio=no \
-    >"$R/xpra.log" 2>&1 &
-XPRA_PID=$!
+# 显示：Xvfb 直接按目标分辨率建屏，不存在“被观看端 resize”的问题。
+# -ac 关掉 X 访问控制：客户端（PinchTab 的 Chromium）在容器内另一个进程里，
+# 没有 xauth 也要能连上；X socket 只在本地，且 RFB 只绑 127.0.0.1。
+Xvfb ":$N" -screen 0 "${GEOM}x24" -nolisten tcp -ac -noreset >"$R/xvfb.log" 2>&1 &
+XVFB_PID=$!
 
 for _ in $(seq 1 100); do
     xdpyinfo -display ":$N" >/dev/null 2>&1 && break
     sleep 0.1
 done
 xdpyinfo -display ":$N" >/dev/null 2>&1 || {
-    echo "serve-desktop: display :$N failed to come up; see $R/xpra.log" >&2
+    echo "serve-desktop: display :$N failed to come up; see $R/xvfb.log" >&2
     exit 1
 }
+
+openbox >"$R/openbox.log" 2>&1 &
+OPENBOX_PID=$!
 
 if command -v tint2 >/dev/null 2>&1; then
     tint2 >"$R/tint2.log" 2>&1 &
     TINT2_PID=$!
 fi
+
+# 观察：x11vnc 只监听 loopback，websockify 把 noVNC 静态页和 WS 一起挂在 $PORT 上。
+x11vnc -display ":$N" -localhost -rfbport "$RFB" -forever -shared -nopw -repeat -noxdamage \
+    -desktop "DSH Desktop :$N" >"$R/x11vnc.log" 2>&1 &
+X11VNC_PID=$!
+
+websockify --web="$NOVNC_ROOT" "0.0.0.0:$PORT" "127.0.0.1:$RFB" \
+    >"$R/websockify.log" 2>&1 &
+WEB_PID=$!
+
+for _ in $(seq 1 100); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && { exec 3>&-; break; }
+    sleep 0.1
+done
+if ! (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+    echo "serve-desktop: noVNC/websockify failed on $PORT; see $R/websockify.log" >&2
+    exit 1
+fi
+exec 3>&-
 
 # 显式拉起 a11y 总线。依赖 D-Bus 自动激活会有竞态：第一次 GetAddress 可能返回空字符串，
 # 结果就是 Cua 拿不到 AT-SPI（退化到只剩窗口元数据），而且很难从现象上分辨。
@@ -169,7 +190,7 @@ printf '#!/bin/sh\nexec cua-driver call --socket %s "$@"\n' "$SOCK" >"$R/cua"
 chmod 0755 "$R/cua"
 
 cat <<GUIDE
-Desktop :$N started, resolution is: $GEOM (TCP $PORT, xpra HTML5 client on /).
+Desktop :$N serving, resolution is: $GEOM (noVNC on TCP $PORT, client page /vnc.html).
 
 Launch programs on this desktop:
     . $R/env
@@ -204,4 +225,4 @@ If the user would like to observe or control the desktop session, tell them the
 desktop number "$N".
 GUIDE
 
-wait "$XPRA_PID"
+wait "$OPENBOX_PID"
