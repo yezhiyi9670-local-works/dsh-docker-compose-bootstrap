@@ -31,7 +31,8 @@ services:
     volumes:
       - ./srv_agent/resolv.conf:/etc/resolv.conf:ro
     tmpfs:
-      - /tmp:noexec,nosuid,size=1G
+      - /tmp:exec,nosuid,size=1G
+      - /run:noexec,nosuid,size=64M
       - /usr/local/lib/node_modules/.cache:nosuid,size=500M
     env_file:
       - ./srv_agent/.env

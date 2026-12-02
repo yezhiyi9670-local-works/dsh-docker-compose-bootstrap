@@ -162,14 +162,6 @@ RUN su -c "git config --global core.autocrlf input" node
 
 FROM install AS postconfig
 
-# About the NARB_DISABLE_NATIVE_CACHE=1 flag:
-#   In 0.1.7, `--expose-internals` no longer skip the loading of `node-addon-require-builtin`.
-#   `node-addon-require-builtin` native binary is by default copied into `/tmp` and then executed.
-#   Since our `/tmp` may be `noexec`, disable this behavior to prevent startup failure.
-#   FIXME: `node-addon-require-builtin` package is currently closed-source without adequate
-#          documentation or auditing materials. Re-check when appropriate.
-ENV NARB_DISABLE_NATIVE_CACHE=1
-
 WORKDIR /app/workdir
 USER node
 
