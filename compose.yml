@@ -58,6 +58,8 @@ services:
       - "[::1]:${DSH_EXPOSE_PORT:-3080}:80"
       - "127.0.0.1:${PINCHTAB_EXPOSE_PORT:-3082}:82"
       - "[::1]:${PINCHTAB_EXPOSE_PORT:-3082}:82"
+      - "127.0.0.1:${DESKTOPS_EXPOSE_PORT:-3084}:84"
+      - "[::1]:${DESKTOPS_EXPOSE_PORT:-3084}:84"
     volumes:
       - ./srv_inbounds/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./srv_inbounds/bad_gateway.conf:/etc/nginx/bad_gateway.conf:ro
