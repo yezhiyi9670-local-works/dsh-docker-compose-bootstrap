@@ -24,7 +24,7 @@ done
 N=${POSITIONAL[0]}
 [[ $N =~ ^[0-9]+$ ]] || usage
 if (( N < 10 || N > 73 )); then
-    echo "serve-desktop: desktop number must be 10..73 (got $N)" >&2
+    echo "serve-desktop: desktop slot number must be 10..73 (got $N)" >&2
     exit 2
 fi
 
@@ -47,11 +47,11 @@ has_pty() {
 
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
     exec 3>&-
-    echo "serve-desktop: TCP $PORT is already in use; pick another desktop number" >&2
+    echo "serve-desktop: Slot $N is already in use; pick another desktop slot" >&2
     exit 1
 fi
 if pgrep -f "Xvfb :$N " >/dev/null 2>&1; then
-    echo "serve-desktop: display :$N already in use (state dir $R)" >&2
+    echo "serve-desktop: display :$N already in use (state dir $R); pick another desktop slot" >&2
     exit 1
 fi
 
@@ -162,7 +162,7 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 if ! (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
-    echo "serve-desktop: noVNC/websockify failed on $PORT; see $R/websockify.log" >&2
+    echo "serve-desktop: noVNC/websockify failed; see $R/websockify.log" >&2
     exit 1
 fi
 exec 3>&-
@@ -190,7 +190,7 @@ printf '#!/bin/sh\nexec cua-driver call --socket %s "$@"\n' "$SOCK" >"$R/cua"
 chmod 0755 "$R/cua"
 
 cat <<GUIDE
-Desktop :$N serving, resolution is: $GEOM (noVNC on TCP $PORT, client page /vnc.html).
+Desktop :$N serving, resolution is: $GEOM.
 
 Launch programs on this desktop:
     . $R/env
@@ -219,9 +219,9 @@ for \`cua-driver call --socket $SOCK\`:
   - Screenshot: get_desktop_state '{"max_image_dimension":1280}' \\
         --screenshot-out-file shot.png  (then read shot.png as an image)
 
-Stop: Ctrl-C here; every process on :$N dies with this script.
+Stop: Ctrl-C here; every process on :$N dies with the desktop.
 
-If the user would like to observe or control the desktop session, tell them the
+If the user would like to observe or interact with the desktop session, tell them the
 desktop number "$N".
 GUIDE
 
