@@ -12,9 +12,11 @@ services:
     cap_drop:
       - ALL
     security_opt:
+      - no-new-privileges:true
+      # Required to make bwrap fully working
       - apparmor:unconfined
       - seccomp:unconfined
-      - no-new-privileges:true
+      - unmask=ALL
       # Prevent SELinux denial without changing host-side context
       # (which may break host-side workflow)
       - label:disable

@@ -22,6 +22,7 @@ exec bwrap \
     --symlink usr/lib /lib \
     --symlink usr/lib64 /lib64 \
     --dev /dev \
+    --unshare-pid \
     --proc /proc \
     --tmpfs /run \
     --tmpfs /tmp \
