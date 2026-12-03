@@ -40,7 +40,10 @@ try to hack your way around the slot limit since doing so will likely break thin
 
 Once successful, instructions about how to interact with the desktop will be printed by this command.
 The command is blocking, so NEVER run it as foreground task or you will be blocked.
-Desktop can be shut down by stopping the background task.
+
+To shut the desktop down, also follow the instructions printed by the `serve-desktop` command.
+Avoid stopping it by killing the background job: job_kill may translate into an actual SIGKILL,
+and doing so will skip graceful shutdown and the auto-removal of the state subdirectory, and may even leave orphans behind.
 
 If the user may want to observe or interact with the desktop environment, simply tell them the desktop slot number you are using.
 With the slot number, the user will be able to do so in a separate preconfigured dashboard, so you need not to worry about how.
