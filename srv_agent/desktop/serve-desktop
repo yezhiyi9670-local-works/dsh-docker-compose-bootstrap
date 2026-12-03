@@ -114,6 +114,7 @@ cleanup() {
         sleep 0.1
     done
     [[ -n ${XVFB_PID:-} ]] && kill -9 "$XVFB_PID" 2>/dev/null || true
+    [[ -n ${WATCH_PID:-} ]] && kill "$WATCH_PID" 2>/dev/null || true
     [[ -n ${DBUS_PID:-} ]] && kill "$DBUS_PID" 2>/dev/null || true
     if (( KEEP_STATE == 0 )); then
         rm -rf "$R" 2>/dev/null || true
@@ -266,10 +267,53 @@ for \`cua-driver call --socket $SOCK\`:
   - Screenshot: get_desktop_state '{"max_image_dimension":1280}' \\
         --screenshot-out-file shot.png  (then read shot.png as an image)
 
-Stop: Ctrl-C here; every process on :$N dies with the desktop.
+To stop the desktop, Ctrl-C here. Or run from another shell:
+    $R/stop-desktop
+  It asks this desktop to shut down, waits for cleanup, and removes the state dir.
+  Ctrl-C works too.
+  Avoid using job_kill (the sandboxing layer may translate job_kill into SIGKILL)
+  or otherwise SIGKILL this job. This will skip the graceful shutdown and
+  the state dir cleanup.
 
 If the user would like to observe or interact with the desktop session, tell them the
 desktop number "$N".
 GUIDE
+
+# 优雅停止通道：信号跨不过沙箱（job 的 SIGTERM 打在 bwrap 上，桌面被 PDEATHSIG
+# SIGKILL），但“写一个文件”可以。watcher 在沙箱内轮询 $R/stop，命中后给主进程发
+# TERM，于是 EXIT trap 正常执行：关进程、删 state dir。
+WATCH_PID=
+while [[ -d $R ]]; do
+    if [[ -e $R/stop ]]; then
+        rm -f "$R/stop"
+        kill -TERM $$ 2>/dev/null
+        exit 0
+    fi
+    sleep 0.2
+done &
+WATCH_PID=$!
+
+# 给调用方的停止入口：任何能访问 state dir 的 bash 调用都能执行它，并且会等到
+# state dir 消失（即清理完成）才返回。
+cat >"$R/stop-desktop" <<STOP
+#!/bin/sh
+# Ask the desktop on this state dir to shut down gracefully, then wait for its
+# state dir to disappear. Safe to run from another bash call.
+d=\$(cd "\$(dirname "\$0")" && pwd) || exit 1
+: >"\$d/stop" || exit 1
+consumed=0
+for _ in \$(seq 1 50); do
+    [ ! -e "\$d/stop" ] && { consumed=1; break; }
+    sleep 0.1
+done
+[ "\$consumed" = 1 ] || { echo "no running desktop consumed the stop request: \$d" >&2; exit 1; }
+for _ in \$(seq 1 50); do
+    [ -d "\$d" ] || exit 0
+    sleep 0.1
+done
+echo "desktop stopped; state dir kept at \$d" >&2
+exit 0
+STOP
+chmod 0755 "$R/stop-desktop"
 
 wait "$OPENBOX_PID"
