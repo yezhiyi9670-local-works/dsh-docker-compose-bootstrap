@@ -7,18 +7,26 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: serve-desktop [--kiosk] <10-73>" >&2
+    echo "usage: serve-desktop [--kiosk] [--keep-state] --state DIR <10-73>" >&2
+    echo "  --state DIR   where to keep sockets, env and logs; must be writable and" >&2
+    echo "                reachable from other bash calls (e.g. a workspace path)." >&2
     exit 2
 }
 
 KIOSK=0
+KEEP_STATE=0
+STATE_ARG=
 POSITIONAL=()
-for arg in "$@"; do
-    case $arg in
+while (($#)); do
+    case $1 in
         --kiosk|-k) KIOSK=1 ;;
+        --keep-state) KEEP_STATE=1 ;;
+        --state) [[ $# -ge 2 ]] || usage; STATE_ARG=$2; shift ;;
+        --state=*) STATE_ARG=${1#--state=} ;;
         -h|--help) usage ;;
-        *) POSITIONAL+=("$arg") ;;
+        *) POSITIONAL+=("$1") ;;
     esac
+    shift
 done
 [[ ${#POSITIONAL[@]} -eq 1 ]] || usage
 N=${POSITIONAL[0]}
@@ -31,7 +39,46 @@ fi
 PORT=$((4000 + N))
 RFB=$((5900 + N))
 GEOM=${DSH_DESKTOP_GEOMETRY:-1280x800}
-R=${DSH_DESKTOP_STATE:-/tmp/dsh-desktop-$N}
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+    exec 3>&-
+    echo "serve-desktop: Slot $N is already in use; pick another desktop slot" >&2
+    exit 1
+fi
+# 用 X 连接探测而不是看进程：沙箱有独立 PID namespace 时看不到别的调用起的 Xvfb，
+# 但 X 的抽象 socket 属于共享的网络命名空间，探测跨调用有效。
+if xdpyinfo -display ":$N" >/dev/null 2>&1; then
+    echo "serve-desktop: display :$N is already serving; pick another desktop slot" >&2
+    exit 1
+fi
+
+# 状态目录由调用方指定，不用任何“约定位置”：沙箱里 /tmp 可能是 per-call 私有的，
+# 而 ~、工作区之外也都可能不可写，只有调用方知道哪里跨调用可达。
+if [[ -n $STATE_ARG ]]; then
+    R=$STATE_ARG
+elif [[ -n ${DSH_DESKTOP_STATE:-} ]]; then
+    R=$DSH_DESKTOP_STATE
+else
+    echo "serve-desktop: no state dir given; pass --state DIR" >&2
+    echo "  it must be writable and reachable from other bash calls, e.g. a path inside the workspace" >&2
+    exit 2
+fi
+mkdir -p "$R" 2>/dev/null || { echo "serve-desktop: cannot create state root: $R" >&2; exit 1; }
+R=$(cd "$R" && pwd -P) || { echo "serve-desktop: cannot resolve state root: $R" >&2; exit 1; }
+if ! { : >"$R/.write-probe.$$"; } 2>/dev/null; then
+    echo "serve-desktop: state root is not writable: $R" >&2
+    exit 1
+fi
+rm -f "$R/.write-probe.$$"
+case $R in
+    /tmp/*|/var/tmp/*)
+        echo "serve-desktop: warning: state root is under /tmp: $R" >&2
+        echo "  the sandbox may give each bash call a private /tmp; if so, cua.sock and env" >&2
+        echo "  will be unreachable from other calls. Prefer a path inside the workspace." >&2
+        ;;
+esac
+# 调用方选的是“存放位置”，真正属于这个 slot 的目录是它的子目录：
+# 这样重启时清空旧内容不会误删调用方自己的东西，多个 slot 也能共用一个父目录。
+R=$R/dsh-desktop-$N
 SOCK=$R/cua.sock
 NOVNC_ROOT=/usr/share/novnc
 
@@ -44,16 +91,6 @@ has_pty() {
         [[ -w /dev/ptmx ]]
     fi
 }
-
-if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
-    exec 3>&-
-    echo "serve-desktop: Slot $N is already in use; pick another desktop slot" >&2
-    exit 1
-fi
-if pgrep -f "Xvfb :$N " >/dev/null 2>&1; then
-    echo "serve-desktop: display :$N already in use (state dir $R); pick another desktop slot" >&2
-    exit 1
-fi
 
 # 状态目录可能被 bwrap --bind 成挂载点；此时不能删目录本身（Device busy），只清内容。
 mkdir -p "$R"
@@ -78,9 +115,16 @@ cleanup() {
     done
     [[ -n ${XVFB_PID:-} ]] && kill -9 "$XVFB_PID" 2>/dev/null || true
     [[ -n ${DBUS_PID:-} ]] && kill "$DBUS_PID" 2>/dev/null || true
+    if (( KEEP_STATE == 0 )); then
+        rm -rf "$R" 2>/dev/null || true
+    fi
     echo "Desktop stopped."
+    if (( KEEP_STATE != 0 )); then
+        echo "State kept at: $R"
+    fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 0' INT TERM
 
 dbus-daemon --session --fork --address="unix:path=$R/bus" --nopidfile --print-pid >"$R/dbus.pid"
 DBUS_PID=$(cat "$R/dbus.pid")
@@ -136,6 +180,7 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 xdpyinfo -display ":$N" >/dev/null 2>&1 || {
+    KEEP_STATE=1
     echo "serve-desktop: display :$N failed to come up; see $R/xvfb.log" >&2
     exit 1
 }
@@ -162,6 +207,7 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 if ! (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+    KEEP_STATE=1
     echo "serve-desktop: noVNC/websockify failed; see $R/websockify.log" >&2
     exit 1
 fi
@@ -191,6 +237,7 @@ chmod 0755 "$R/cua"
 
 cat <<GUIDE
 Desktop :$N serving, resolution is: $GEOM.
+State dir: $R (removed when this command exits).
 
 Launch programs on this desktop:
     . $R/env

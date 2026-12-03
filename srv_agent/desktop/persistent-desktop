@@ -37,4 +37,4 @@ exec bwrap \
     TERM=xterm \
     LC_ALL=C.UTF-8 \
     DSH_DESKTOP_GEOMETRY="${DSH_DESKTOP_GEOMETRY:-}" \
-    /usr/local/bin/serve-desktop --kiosk 73
+    /usr/local/bin/serve-desktop --state "$STATE" --kiosk 73
