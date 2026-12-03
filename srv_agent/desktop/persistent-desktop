@@ -10,12 +10,11 @@
 set -eu
 
 STATE=/tmp/dsh-persistent-desktop
-
-mkdir -p "$STATE" /tmp/.X11-unix
-chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+mkdir -p "$STATE"
 
 exec bwrap \
     --ro-bind /usr /usr \
+    --ro-bind /opt/dsh-desktops /opt/dsh-desktops \
     --ro-bind /etc /etc \
     --symlink usr/bin /bin \
     --symlink usr/sbin /sbin \
@@ -26,8 +25,6 @@ exec bwrap \
     --proc /proc \
     --tmpfs /run \
     --tmpfs /tmp \
-    --bind "$STATE" "$STATE" \
-    --bind /tmp/.X11-unix /tmp/.X11-unix \
     --share-net \
     --die-with-parent \
     env -i \

@@ -191,18 +191,25 @@ RUN --mount=type=cache,target=/root/.npm \
 # serve-desktop wrapper script
 # Usage:
 #   serve-desktop 10   # Display :10, observation port 4010, runs at foreground, stop with Ctrl+C
-COPY desktop/serve-desktop /usr/local/bin/serve-desktop
-RUN chmod 0755 /usr/local/bin/serve-desktop
-COPY desktop/persistent-desktop /usr/local/bin/persistent-desktop
-RUN chmod 0755 /usr/local/bin/persistent-desktop
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 0755 /usr/local/bin/entrypoint.sh
+RUN mkdir -p /opt/dsh-desktops
+COPY desktop/serve-desktop /opt/dsh-desktops/serve-desktop
+RUN chmod 0755 /opt/dsh-desktops/serve-desktop \
+    && ln -sf /opt/dsh-desktops/serve-desktop /usr/local/bin/serve-desktop
+COPY desktop/free-desktop-slots /opt/dsh-desktops/free-desktop-slots
+RUN chmod 0755 /opt/dsh-desktops/free-desktop-slots \
+    && ln -sf /opt/dsh-desktops/free-desktop-slots /usr/local/bin/free-desktop-slots
+COPY desktop/persistent-desktop /opt/dsh-desktops/persistent-desktop
+RUN chmod 0755 /opt/dsh-desktops/persistent-desktop
 
 # Config
 RUN git lfs install
 RUN su -c "git config --global core.autocrlf input" node
 
 FROM install AS postconfig
+
+RUN mkdir -p /opt/init
+COPY entrypoint.sh /opt/init/entrypoint.sh
+RUN chmod 0755 /opt/init/entrypoint.sh
 
 WORKDIR /app/workdir
 USER node
@@ -224,7 +231,7 @@ FROM postconfig AS start
 #            instructions about how to control it will be printed.
 #            Valid desktop number is from 10 to 73. They can be observed via
 #            accessing http://HOST:DESKTOPS_EXPOSE_PORT/<number>/
-CMD ["/usr/local/bin/entrypoint.sh"]
+CMD ["/opt/init/entrypoint.sh"]
 
 # Maintenance commands:
 #   DSH plugin management: dsh plugin --profile web add/remove ...

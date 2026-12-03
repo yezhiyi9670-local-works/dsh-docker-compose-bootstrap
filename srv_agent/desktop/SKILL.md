@@ -20,8 +20,16 @@ use right away. The "ephemeral desktop environments" are more like Vite dev serv
 interact with it, and are responsible for shutting it down when no longer needed.
 
 There are 64 "desktop slots" in total, named with numbers 10–73. You must choose a desktop slot to start your desktop
-environment in. Unless instructed to do so, never use an existing active desktop instance you did not launch and did not
-know where it came from. To launch your own desktop environment, run the following as a background Bash task:
+environment in. Unless instructed to do so, never attempt to use an existing active desktop instance you did not launch
+and did not know where it came from.
+
+To get a list of all currently free desktop slot numbers, run:
+
+```
+$ free-desktop-slots
+```
+
+To launch your own desktop environment, run the following as a **background** Bash task:
 
 ```
 $ serve-desktop --state <state_dir> <slot>

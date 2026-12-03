@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# free-desktop-slots — print the desktop slots (10..73) that are not currently in use.
+#
+# One slot number per line, ascending, so callers can pick with `head -1` or their own
+# policy. This is a snapshot, not a reservation: a slot listed here can be taken by
+# someone else a moment later. Choosing a slot and handling that race is the caller's
+# job; serve-desktop will fail cleanly if the slot turns out to be taken.
+#
+# Exit status: 0 when at least one slot is free, 1 when none are.
+set -uo pipefail
+
+FIRST=10
+LAST=73
+
+# A slot counts as busy when its web port answers OR its X display accepts connections.
+# Both live in the shared network namespace, so this works across bash calls (a plain
+# process scan would not: each call gets its own PID namespace).
+slot_busy() {
+    local n=$1
+    if (exec 3<>"/dev/tcp/127.0.0.1/$((4000 + n))") 2>/dev/null; then
+        return 0
+    fi
+    xdpyinfo -display ":$n" >/dev/null 2>&1 && return 0
+    return 1
+}
+
+found=0
+for n in $(seq "$FIRST" "$LAST"); do
+    if ! slot_busy "$n"; then
+        printf '%s\n' "$n"
+        found=1
+    fi
+done
+
+if (( found == 0 )); then
+    echo "No free slots left." >&2
+    exit 1
+fi
