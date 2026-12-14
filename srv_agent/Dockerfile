@@ -185,7 +185,7 @@ RUN mkdir -p /app/workdir
 # DSH
 RUN --mount=type=cache,target=/root/.npm \
     npm install --global \
-    @deepseek-ai/dsh@0.2.2-rc.5 \
+    @deepseek-ai/dsh@0.3.0-rc.1 \
     && true
 
 # serve-desktop wrapper script
