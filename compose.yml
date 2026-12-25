@@ -45,6 +45,8 @@ services:
       - http_proxy=http://srv_outbounds:3128
       - HTTPS_PROXY=http://srv_outbounds:3128
       - https_proxy=http://srv_outbounds:3128
+      - SSH_PROXY=http://srv_outbounds:3128  # SSH_PROXY is non-standard, but
+      - ssh_proxy=http://srv_outbounds:3128  # perhaps some tools use it?
       - NO_PROXY=localhost,127.0.0.1,::1
       - no_proxy=localhost,127.0.0.1,::1
       - LANG=zh_CN.UTF-8
